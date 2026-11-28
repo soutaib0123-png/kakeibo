@@ -678,7 +678,7 @@
         var normal = exp.filter(function (en) { return !en.fixed; });
         var html = "";
         if (fixed.length) {
-          html += "<div class=\"fixed-block-label\">固定費（" + fixed.length + "件）</div>" + fixed.map(entryRow).join("");
+          html += "<div class=\"fixed-block-label\">固定費（" + fixed.length + "件）</div>" + groupedHtml(fixed);
         }
         html += groupedHtml(normal);
         if (!exp.length) html = "<p class=\"empty-note\">この期間の記録はまだありません。</p>";
@@ -766,19 +766,25 @@
         var d = payDay === "last" ? lastDay : Math.min(parseInt(payDay, 10), lastDay);
         return new Date(year, month, d);
       }
-      function mostRecentScheduled(payDay, today) {
-        var c = scheduledInMonth(today.getFullYear(), today.getMonth(), payDay);
-        if (c > today) c = scheduledInMonth(today.getFullYear(), today.getMonth() - 1, payDay);
-        return c;
+      function dueInCycle(payDay, cycle) {
+        var s = cycle.range.start, e = cycle.range.end;
+        for (var i = 0; i <= 1; i++) {
+          var c = scheduledInMonth(s.getFullYear(), s.getMonth() + i, payDay);
+          if (c >= s && c <= e) return c;
+        }
+        return null;
       }
       function processAutoPay() {
         var today = new Date(); today.setHours(0, 0, 0, 0);
+        var cyc = cycleContaining(today);
         var done = [];
         state.fixedItems.forEach(function (it) {
           if (!it.payDay) return;
           var amt = parseInt(it.amount, 10) || 0;
           if (amt <= 0) return;
-          var ds = toStr(mostRecentScheduled(it.payDay, today));
+          var due = dueInCycle(it.payDay, cyc);
+          if (!due || due > today) return;
+          var ds = toStr(due);
           if (it.lastPaid === ds) return;
           state.entries.push({ id: uid(), type: "expense", date: ds, amount: amt, category: "固定費", memo: it.name, fixed: true });
           it.lastPaid = ds; it.amount = "";
