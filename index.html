@@ -435,6 +435,12 @@
           <button class="clear-checks-btn" id="clearChecksBtn" disabled>チェックを全クリア</button>
           <span class="check-progress" id="checkProgress"></span>
         </div>
+        <div class="backup-row" style="margin-top:12px;">
+          <button id="fixedCsvExportBtn">固定費をCSVで書き出す</button>
+          <label class="file-label" for="fixedCsvImportFile">固定費CSVを読み込む</label>
+          <input type="file" id="fixedCsvImportFile" accept=".csv,text/csv" hidden />
+        </div>
+        <p class="reflect-note">固定費の項目リスト（名前・金額・支払日・チェック）専用のバックアップです。読み込むと、同じ名前の項目はファイルの内容で更新され、新しい項目は追加されます。</p>
       </section>
     </main>
 
@@ -861,6 +867,50 @@
         state.fixedItems.forEach(function (it) { it.checked = false; });
         save(); renderFixed();
         toast("チェックを全て外しました");
+      });
+
+      /* ---------- fixed items CSV backup ---------- */
+      function csvQ(v) { v = String(v == null ? "" : v); return /[",\n]/.test(v) ? "\"" + v.replace(/"/g, "\"\"") + "\"" : v; }
+      $("fixedCsvExportBtn").addEventListener("click", function () {
+        var rows = [["項目名", "金額", "支払日", "チェック"]];
+        state.fixedItems.forEach(function (it) {
+          rows.push([it.name, it.amount === "" || it.amount == null ? "" : it.amount, it.payDay === "last" ? "月末" : (it.payDay || ""), it.checked ? "済" : ""]);
+        });
+        var csv = "﻿" + rows.map(function (r) { return r.map(csvQ).join(","); }).join("\r\n");
+        var blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "kakeibo-fixed-" + toStr(new Date()) + ".csv";
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+        toast("固定費のCSVを書き出しました");
+      });
+      $("fixedCsvImportFile").addEventListener("change", function () {
+        var f = this.files && this.files[0];
+        if (!f) return;
+        var reader = new FileReader();
+        reader.onload = function () {
+          var lines = String(reader.result).replace(/^﻿/, "").split(/\r?\n/);
+          var added = 0, updated = 0;
+          lines.forEach(function (line, i) {
+            if (i === 0 || !line.trim()) return;
+            var cols = line.split(",");
+            if (cols.length < 2) return;
+            var name = (cols[0] || "").trim();
+            if (!name) return;
+            var amount = (cols[1] || "").trim();
+            var pd = (cols[2] || "").trim();
+            var payDay = pd === "月末" ? "last" : (/^\d{1,2}$/.test(pd) && +pd >= 1 && +pd <= 31 ? String(+pd) : "");
+            var checked = (cols[3] || "").trim() === "済";
+            var ex = state.fixedItems.find(function (x) { return x.name === name; });
+            if (ex) { ex.amount = amount; ex.payDay = payDay; ex.checked = checked; updated++; }
+            else { state.fixedItems.push({ id: uid(), name: name, amount: amount, checked: checked, payDay: payDay, lastPaid: "" }); added++; }
+          });
+          save(); renderFixed();
+          toast(added || updated ? ("固定費を読み込みました（追加 " + added + "件・更新 " + updated + "件）") : "読み込める行がありませんでした");
+        };
+        reader.readAsText(f, "UTF-8");
+        this.value = "";
       });
       $("fixedList").addEventListener("click", function (e) {
         var btn = e.target.closest ? e.target.closest("[data-fdel]") : null;
