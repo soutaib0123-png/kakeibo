@@ -362,8 +362,9 @@
         <div class="summary-grid">
           <div class="sum-card"><div class="sum-label">収入</div><div class="sum-value income num" id="sumIncome">¥0</div></div>
           <div class="sum-card"><div class="sum-label">支出</div><div class="sum-value expense num" id="sumExpense">¥0</div></div>
-          <div class="sum-card"><div class="sum-label">残高</div><div class="sum-value num" id="sumBalance">¥0</div></div>
+          <div class="sum-card"><div class="sum-label">残高（繰越込み）</div><div class="sum-value num" id="sumBalance">¥0</div></div>
         </div>
+        <div class="diff-line" id="carryLine">前期間からの繰越：—</div>
         <div class="diff-line" id="diffLine">前の期間との差：—</div>
 
         <div class="card">
@@ -420,7 +421,8 @@
           <div class="fixed-total-value num" id="fixedTotal">¥0</div>
         </div>
         <div class="fixed-balance-card">
-          <div class="fb-row"><span>表示中の期間の残高</span><b class="num" id="fixedBalance">¥0</b></div>
+          <div class="fb-row"><span>残高（繰越込み）</span><b class="num" id="fixedBalance">¥0</b></div>
+          <div class="fb-row"><span>前期間からの繰越</span><b class="num" id="fixedCarry">¥0</b></div>
           <div class="fb-row fb-after"><span>固定費を引いた残り</span><b class="num" id="fixedAfter">¥0</b></div>
         </div>
         <div id="fixedList"></div>
@@ -597,6 +599,13 @@
         return state.entries.filter(function (en) { return en.type === type && en.date >= s && en.date <= e; });
       }
       function sumOf(list) { return list.reduce(function (a, en) { return a + (+en.amount || 0); }, 0); }
+      function balanceThrough(endStr) {
+        var total = 0;
+        state.entries.forEach(function (en) {
+          if (en.date <= endStr) total += (en.type === "income" ? (+en.amount || 0) : -(+en.amount || 0));
+        });
+        return total;
+      }
 
       var toastTimer = null;
       function toast(msg) {
@@ -614,13 +623,15 @@
         var si = sumOf(inc), se = sumOf(exp);
         $("sumIncome").textContent = yen(si);
         $("sumExpense").textContent = yen(se);
-        $("sumBalance").textContent = yen(si - se).replace("¥-", "−¥");
+        var bal = balanceThrough(toStr(curCycle.range.end));
+        $("sumBalance").textContent = yen(bal).replace("¥-", "−¥");
         $("incomeTotalLabel").textContent = yen(si);
         $("expenseTotalLabel").textContent = yen(se);
         var prev = shiftCycle(curCycle, -1);
+        var carry = balanceThrough(toStr(prev.range.end));
+        $("carryLine").textContent = "前期間からの繰越：" + yen(carry).replace("¥-", "−¥") + "（計算：繰越 " + yen(carry).replace("¥-", "−¥") + " ＋ 収入 " + yen(si) + " − 支出 " + yen(se) + " ＝ 残高 " + yen(bal).replace("¥-", "−¥") + "）";
         var pExp = sumOf(entriesIn(prev.range, "expense"));
-        var pInc = sumOf(entriesIn(prev.range, "income"));
-        var dExp = se - pExp, dBal = (si - se) - (pInc - pExp);
+        var dExp = se - pExp, dBal = bal - carry;
         function diffHtml(label, d, lowerIsGood) {
           if (d === 0) return label + " <b>±0</b>";
           var good = lowerIsGood ? d < 0 : d > 0;
@@ -799,13 +810,14 @@
         if (done.length) { save(); renderAll(); toast(done.length + "件を自動反映しました（" + done.join("、") + "）"); }
       }
       function periodBalance() {
-        return sumOf(entriesIn(curCycle.range, "income")) - sumOf(entriesIn(curCycle.range, "expense"));
+        return balanceThrough(toStr(curCycle.range.end));
       }
       function updateFixedMoney() {
         var t = fixedTotal();
         $("fixedTotal").textContent = yen(t);
         var bal = periodBalance();
         $("fixedBalance").textContent = yen(bal).replace("¥-", "−¥");
+        $("fixedCarry").textContent = yen(balanceThrough(toStr(shiftCycle(curCycle, -1).range.end))).replace("¥-", "−¥");
         var after = bal - t;
         var fa = $("fixedAfter");
         fa.textContent = yen(after).replace("¥-", "−¥");
