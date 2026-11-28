@@ -182,11 +182,26 @@
       .fixed-total-label { font-size: 13px; font-weight: 700; opacity: 0.85; }
       .fixed-total-value { font-size: 34px; font-weight: 900; line-height: 1.2; }
       .fixed-row {
-        display: flex; align-items: center; gap: 8px;
+        display: flex; flex-direction: column; align-items: stretch; gap: 6px;
         background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
         padding: 8px 10px; margin-top: 10px;
       }
+      .fixed-main { display: flex; align-items: center; gap: 8px; }
+      .fixed-sub { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); font-weight: 700; padding-left: 48px; }
+      .payday-select { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); min-height: 32px; padding: 0 6px; font-weight: 700; }
+      .pay-info { color: var(--ink-3); font-weight: 400; }
       .fixed-row.dragging { opacity: 0.55; border-color: var(--accent); }
+      .fixed-check { flex: 0 0 auto; width: 26px; height: 26px; min-height: 26px; accent-color: var(--accent); cursor: pointer; }
+      .fixed-row.is-checked .fixed-name { color: var(--ink-3); }
+      .check-actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+      .clear-checks-btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 10px; min-height: 44px; padding: 0 16px; font-weight: 700; }
+      .clear-checks-btn:disabled { opacity: 0.45; }
+      .check-progress { font-size: 13px; color: var(--ink-2); font-weight: 700; }
+      .fixed-balance-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 16px; margin-top: 10px; }
+      .fb-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; font-size: 14px; color: var(--ink-2); font-weight: 700; }
+      .fb-row b { color: var(--ink); font-size: 16px; }
+      .fb-row.fb-after { border-top: 1px dashed var(--line); margin-top: 6px; padding-top: 10px; }
+      .fb-row.fb-after b { color: var(--accent); font-size: 20px; font-weight: 900; }
       .drag-handle {
         flex: 0 0 auto; width: 40px; height: 44px; min-height: 44px;
         border: 0; border-radius: 10px; background: var(--surface-2); color: var(--ink-3);
@@ -404,6 +419,10 @@
           <div class="fixed-total-label">入力金額の合計</div>
           <div class="fixed-total-value num" id="fixedTotal">¥0</div>
         </div>
+        <div class="fixed-balance-card">
+          <div class="fb-row"><span>表示中の期間の残高</span><b class="num" id="fixedBalance">¥0</b></div>
+          <div class="fb-row fb-after"><span>固定費を引いた残り</span><b class="num" id="fixedAfter">¥0</b></div>
+        </div>
         <div id="fixedList"></div>
         <div class="fixed-add">
           <input type="text" id="newFixedName" placeholder="新しい項目名（例：家賃）" />
@@ -411,7 +430,11 @@
         </div>
         <div class="chips" id="fixedChips" aria-label="よくある項目"></div>
         <button class="reflect-btn" id="reflectBtn" disabled>支出に反映する</button>
-        <p class="reflect-note">金額が入っている項目だけが、表示中の期間の支出（カテゴリ：固定費）として登録されます。反映後、項目は残って金額だけ空に戻ります。</p>
+        <p class="reflect-note">金額が入っている項目だけが、表示中の期間の支出（カテゴリ：固定費）として登録されます。反映後、項目は残って金額だけ空に戻ります（チェックは外れません）。支払日を設定した項目はこのボタンの対象外で、アプリを開いた時に自動で反映されます。</p>
+        <div class="check-actions">
+          <button class="clear-checks-btn" id="clearChecksBtn" disabled>チェックを全クリア</button>
+          <span class="check-progress" id="checkProgress"></span>
+        </div>
       </section>
     </main>
 
@@ -728,38 +751,110 @@
       function fixedTotal() {
         return state.fixedItems.reduce(function (a, it) { return a + (parseInt(it.amount, 10) || 0); }, 0);
       }
+      function payOptions(sel) {
+        var h = "<option value=\"\"" + (!sel ? " selected" : "") + ">未設定</option>";
+        var startDay = curCycle.range.start.getDate();
+        var order = [];
+        for (var d = startDay; d <= 31; d++) order.push(d);
+        for (var e = 1; e < startDay; e++) order.push(e);
+        order.forEach(function (d) { h += "<option value=\"" + d + "\"" + (String(sel) === String(d) ? " selected" : "") + ">" + d + "日</option>"; });
+        h += "<option value=\"last\"" + (sel === "last" ? " selected" : "") + ">月末</option>";
+        return h;
+      }
+      function scheduledInMonth(year, month, payDay) {
+        var lastDay = new Date(year, month + 1, 0).getDate();
+        var d = payDay === "last" ? lastDay : Math.min(parseInt(payDay, 10), lastDay);
+        return new Date(year, month, d);
+      }
+      function mostRecentScheduled(payDay, today) {
+        var c = scheduledInMonth(today.getFullYear(), today.getMonth(), payDay);
+        if (c > today) c = scheduledInMonth(today.getFullYear(), today.getMonth() - 1, payDay);
+        return c;
+      }
+      function processAutoPay() {
+        var today = new Date(); today.setHours(0, 0, 0, 0);
+        var done = [];
+        state.fixedItems.forEach(function (it) {
+          if (!it.payDay) return;
+          var amt = parseInt(it.amount, 10) || 0;
+          if (amt <= 0) return;
+          var ds = toStr(mostRecentScheduled(it.payDay, today));
+          if (it.lastPaid === ds) return;
+          state.entries.push({ id: uid(), type: "expense", date: ds, amount: amt, category: "固定費", memo: it.name, fixed: true });
+          it.lastPaid = ds; it.amount = "";
+          done.push(it.name);
+        });
+        if (done.length) { save(); renderAll(); toast(done.length + "件を自動反映しました（" + done.join("、") + "）"); }
+      }
+      function periodBalance() {
+        return sumOf(entriesIn(curCycle.range, "income")) - sumOf(entriesIn(curCycle.range, "expense"));
+      }
+      function updateFixedMoney() {
+        var t = fixedTotal();
+        $("fixedTotal").textContent = yen(t);
+        var bal = periodBalance();
+        $("fixedBalance").textContent = yen(bal).replace("¥-", "−¥");
+        var after = bal - t;
+        var fa = $("fixedAfter");
+        fa.textContent = yen(after).replace("¥-", "−¥");
+        fa.style.color = after < 0 ? "var(--expense)" : "";
+        var mt = state.fixedItems.reduce(function (a, it) { return a + (!it.payDay ? (parseInt(it.amount, 10) || 0) : 0); }, 0);
+        var b = $("reflectBtn");
+        b.textContent = "支出に反映する" + (mt > 0 ? "（合計 " + yen(mt) + "）" : "");
+        b.disabled = mt <= 0;
+      }
       function renderFixed() {
         var list = $("fixedList");
         if (!state.fixedItems.length) {
           list.innerHTML = "<p class=\"empty-note\" style=\"text-align:center;padding:18px 0 4px;\">項目がまだありません。下の欄か候補から追加してください。</p>";
         } else {
           list.innerHTML = state.fixedItems.map(function (it) {
-            return "<div class=\"fixed-row\" data-fid=\"" + it.id + "\">" +
+            return "<div class=\"fixed-row" + (it.checked ? " is-checked" : "") + "\" data-fid=\"" + it.id + "\">" +
+              "<div class=\"fixed-main\">" +
               "<button class=\"drag-handle\" data-drag=\"" + it.id + "\" aria-label=\"並び替え\">⠿</button>" +
+              "<input class=\"fixed-check\" data-check=\"" + it.id + "\" type=\"checkbox\"" + (it.checked ? " checked" : "") + " aria-label=\"チェック\" />" +
               "<input class=\"fixed-name\" data-name=\"" + it.id + "\" type=\"text\" value=\"" + esc(it.name) + "\" aria-label=\"項目名\" />" +
               "<span class=\"fixed-amt-wrap\"><input class=\"fixed-amt num\" data-amt=\"" + it.id + "\" type=\"number\" inputmode=\"numeric\" min=\"0\" placeholder=\"0\" value=\"" + (it.amount === "" || it.amount == null ? "" : it.amount) + "\" aria-label=\"金額\" /><span class=\"yen\">円</span></span>" +
-              "<button class=\"del-btn\" data-fdel=\"" + it.id + "\" aria-label=\"この項目を削除\">✕</button></div>";
+              "<button class=\"del-btn\" data-fdel=\"" + it.id + "\" aria-label=\"この項目を削除\">✕</button></div>" +
+              "<div class=\"fixed-sub\"><span>支払日</span><select class=\"payday-select\" data-payday=\"" + it.id + "\" aria-label=\"支払日\">" + payOptions(it.payDay) + "</select>" +
+              (it.lastPaid ? "<span class=\"pay-info\">前回 " + esc(it.lastPaid) + " に自動反映</span>" : "") + "</div></div>";
           }).join("");
         }
-        $("fixedTotal").textContent = yen(fixedTotal());
-        var btn = $("reflectBtn");
-        var t = fixedTotal();
-        btn.textContent = "支出に反映する" + (t > 0 ? "（合計 " + yen(t) + "）" : "");
-        btn.disabled = t <= 0;
+        updateFixedMoney();
         $("fixedChips").innerHTML = SUGGEST.filter(function (s) {
           return !state.fixedItems.some(function (it) { return it.name === s; });
         }).map(function (s) { return "<button class=\"chip\" data-chip=\"" + esc(s) + "\">＋ " + esc(s) + "</button>"; }).join("");
+        var chkCount = state.fixedItems.filter(function (x) { return x.checked; }).length;
+        $("clearChecksBtn").disabled = chkCount === 0;
+        $("checkProgress").textContent = state.fixedItems.length ? ("チェック済み " + chkCount + " / " + state.fixedItems.length) : "";
       }
       $("fixedList").addEventListener("input", function (e) {
         var t = e.target;
         if (t.hasAttribute("data-amt")) {
           var it = state.fixedItems.find(function (x) { return x.id === t.getAttribute("data-amt"); });
-          if (it) { it.amount = t.value; save(); $("fixedTotal").textContent = yen(fixedTotal()); var b = $("reflectBtn"); var tt = fixedTotal(); b.textContent = "支出に反映する" + (tt > 0 ? "（合計 " + yen(tt) + "）" : ""); b.disabled = tt <= 0; }
+          if (it) { it.amount = t.value; save(); updateFixedMoney(); }
         }
         if (t.hasAttribute("data-name")) {
           var it2 = state.fixedItems.find(function (x) { return x.id === t.getAttribute("data-name"); });
           if (it2) { it2.name = t.value; save(); }
         }
+      });
+      $("fixedList").addEventListener("change", function (e) {
+        var t = e.target;
+        if (t.hasAttribute("data-check")) {
+          var it = state.fixedItems.find(function (x) { return x.id === t.getAttribute("data-check"); });
+          if (it) { it.checked = t.checked; save(); renderFixed(); }
+          return;
+        }
+        if (t.hasAttribute("data-payday")) {
+          var it2 = state.fixedItems.find(function (x) { return x.id === t.getAttribute("data-payday"); });
+          if (it2) { it2.payDay = t.value; save(); renderFixed(); }
+        }
+      });
+      $("clearChecksBtn").addEventListener("click", function () {
+        state.fixedItems.forEach(function (it) { it.checked = false; });
+        save(); renderFixed();
+        toast("チェックを全て外しました");
       });
       $("fixedList").addEventListener("click", function (e) {
         var btn = e.target.closest ? e.target.closest("[data-fdel]") : null;
@@ -770,7 +865,7 @@
       function addFixed(name) {
         name = (name || "").trim();
         if (!name) return;
-        state.fixedItems.push({ id: uid(), name: name, amount: "" });
+        state.fixedItems.push({ id: uid(), name: name, amount: "", checked: false, payDay: "", lastPaid: "" });
         save(); renderFixed();
       }
       $("addFixedBtn").addEventListener("click", function () { addFixed($("newFixedName").value); $("newFixedName").value = ""; });
@@ -784,7 +879,7 @@
         var count = 0, total = 0;
         state.fixedItems.forEach(function (it) {
           var amt = parseInt(it.amount, 10) || 0;
-          if (amt > 0) {
+          if (amt > 0 && !it.payDay) {
             state.entries.push({ id: uid(), type: "expense", date: startStr, amount: amt, category: "固定費", memo: it.name, fixed: true });
             count++; total += amt; it.amount = "";
           }
@@ -1110,6 +1205,7 @@
       $("inDate").value = toStr(new Date());
       setFormType("expense");
       renderAll();
+      processAutoPay();
       renderShots();
       // Park closed dock panels' contents out of the tab order / layout
       // until the panel is first opened (nodes keep their listeners).
