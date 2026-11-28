@@ -821,6 +821,8 @@
           list.innerHTML = "<p class=\"empty-note\" style=\"text-align:center;padding:18px 0 4px;\">項目がまだありません。下の欄か候補から追加してください。</p>";
         } else {
           list.innerHTML = state.fixedItems.map(function (it) {
+            var dueD = it.payDay ? dueInCycle(it.payDay, curCycle) : null;
+            var dueTxt = dueD ? "<span class=\"pay-info\">今期の明細日：" + fmtDateFull(toStr(dueD)) + "</span>" : "";
             return "<div class=\"fixed-row" + (it.checked ? " is-checked" : "") + "\" data-fid=\"" + it.id + "\">" +
               "<div class=\"fixed-main\">" +
               "<button class=\"drag-handle\" data-drag=\"" + it.id + "\" aria-label=\"並び替え\">⠿</button>" +
@@ -828,7 +830,7 @@
               "<input class=\"fixed-name\" data-name=\"" + it.id + "\" type=\"text\" value=\"" + esc(it.name) + "\" aria-label=\"項目名\" />" +
               "<span class=\"fixed-amt-wrap\"><input class=\"fixed-amt num\" data-amt=\"" + it.id + "\" type=\"number\" inputmode=\"numeric\" min=\"0\" placeholder=\"0\" value=\"" + (it.amount === "" || it.amount == null ? "" : it.amount) + "\" aria-label=\"金額\" /><span class=\"yen\">円</span></span>" +
               "<button class=\"del-btn\" data-fdel=\"" + it.id + "\" aria-label=\"この項目を削除\">✕</button></div>" +
-              "<div class=\"fixed-sub\"><span>支払日</span><select class=\"payday-select\" data-payday=\"" + it.id + "\" aria-label=\"支払日\">" + payOptions(it.payDay) + "</select>" +
+              "<div class=\"fixed-sub\"><span>支払日</span><select class=\"payday-select\" data-payday=\"" + it.id + "\" aria-label=\"支払日\">" + payOptions(it.payDay) + "</select>" + dueTxt +
               (it.lastPaid ? "<span class=\"pay-info\">前回 " + esc(it.lastPaid) + " に自動反映</span>" : "") + "</div></div>";
           }).join("");
         }
